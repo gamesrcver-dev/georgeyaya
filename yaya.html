@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ciberseguridad: cómo se propaga un gusano</title>
+<style>
+  /* ===== Colores como variables (claro y oscuro) ===== */
+  :root {
+    --bg:#f4f5f7; --card:#fff; --text:#1f2430; --muted:#5d6573; --line:#d9dde4; --accent:#1a5fd0;
+    --ok:#2e9e5b; --bad:#d33a3a; --warn:#e0a100; --soft:#eef1f6;
+    box-sizing:border-box; padding-top:env(safe-area-inset-top,0px); padding-bottom:env(safe-area-inset-bottom,0px);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { --bg:#14171d; --card:#1e232c; --text:#e8ebf0; --muted:#a2abb9; --line:#343b47; --accent:#7fb0ff; --soft:#262c37; }
+  }
+  :root[data-theme="dark"] { --bg:#14171d; --card:#1e232c; --text:#e8ebf0; --muted:#a2abb9; --line:#343b47; --accent:#7fb0ff; --soft:#262c37; }
+  html { scroll-padding-top:env(safe-area-inset-top,0px); }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  main { max-width:1150px; margin:0 auto; padding:18px 16px 40px; }
+  h1 { font-size:1.55rem; margin:0 0 4px; }
+  h2 { font-size:1.05rem; margin:0 0 8px; }
+  .muted { color:var(--muted); }
+  .aviso { background:var(--soft); border:1px solid var(--line); border-radius:8px; padding:8px 12px; margin:10px 0 16px; font-size:.92rem; }
+
+  /* ===== Disposición: red a la izquierda, narración a la derecha ===== */
+  .grid { display:grid; grid-template-columns:1.25fr 1fr; gap:16px; align-items:start; }
+  @media (max-width:860px) { .grid { grid-template-columns:1fr; } }
+  .caja { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; }
+  svg { width:100%; height:auto; display:block; }
+  svg text { fill:var(--text); font:600 13px system-ui,sans-serif; pointer-events:none; }
+  .linea { stroke:var(--muted); stroke-width:2.5; }
+  .linea.roja { stroke:var(--bad); animation:pulso .6s infinite alternate; }
+  .linea.cortada { stroke-dasharray:6 6; opacity:.35; }
+  @keyframes pulso { from { stroke-width:2.5; } to { stroke-width:5; } }
+  .pc { cursor:pointer; }
+  .pc circle.cuerpo { fill:var(--ok); stroke:var(--card); stroke-width:3; transition:fill .4s; }
+  .pc.infectado circle.cuerpo { fill:var(--bad); }
+  .pc .anillo { fill:none; stroke:var(--warn); stroke-width:3; stroke-dasharray:5 4; display:none; }
+  .pc.elegido .anillo { display:block; }
+  .pc:focus-visible .anillo { display:block; stroke:var(--accent); }
+  .escudo { display:none; font-size:16px; }
+  .protegida .escudo { display:block; }
+  #router rect { fill:var(--accent); }
+  #router text { fill:#fff; }
+  #bloqueo { font-size:30px; opacity:0; transition:opacity .3s; }
+  #bloqueo.ver { opacity:1; }
+
+  /* ===== Controles ===== */
+  .controles { display:flex; flex-wrap:wrap; gap:10px 16px; align-items:center; margin-top:12px; }
+  button { font:inherit; font-weight:700; border:0; border-radius:8px; cursor:pointer; }
+  #btnSimular { font-size:1.25rem; padding:14px 34px; background:var(--bad); color:#fff; }
+  #btnSimular:disabled { opacity:.5; cursor:default; }
+  #btnReiniciar { padding:12px 20px; background:transparent; color:var(--text); border:1px solid var(--line); }
+  label.op { display:flex; gap:8px; align-items:center; cursor:pointer; font-size:.95rem; }
+  label.op input { width:18px; height:18px; }
+  button:focus-visible, input:focus-visible { outline:3px solid var(--accent); outline-offset:2px; }
+
+  /* ===== Barra de uso de red ===== */
+  .barra-t { display:flex; justify-content:space-between; font-size:.9rem; margin:14px 0 4px; }
+  .barra { height:20px; background:var(--soft); border:1px solid var(--line); border-radius:10px; overflow:hidden; }
+  #relleno { height:100%; width:0; background:linear-gradient(90deg,var(--ok),var(--warn),var(--bad)); background-size:100vw 100%; transition:width 1.2s ease; }
+
+  /* ===== Narración ===== */
+  #contador { font-size:.9rem; color:var(--muted); margin-bottom:8px; }
+  #narra { max-height:560px; overflow:auto; display:flex; flex-direction:column; gap:10px; }
+  .paso { border-left:4px solid var(--line); padding:6px 10px; background:var(--soft); border-radius:0 8px 8px 0; opacity:.7; }
+  .paso.actual { border-left-color:var(--accent); opacity:1; }
+  .paso b { display:block; }
+</style>
+</head>
+<body>
+<main>
+  <h1>¿Cómo ataca y se propaga un gusano informático?</h1>
+  <p class="muted">Simulación educativa de una red de oficina. No hay malware real: son solo dibujos animados.</p>
+  <div class="aviso"><b>Cómo usarla:</b> 1) Haz clic en la computadora que tendrá la falla. 2) Pulsa “Simular”. Con “Paso a paso” activado, cada pulsación avanza solo un paso, ideal para explicar en clase.</div>
+
+  <div class="grid">
+    <!-- ===== Red ===== -->
+    <section class="caja" aria-label="Red">
+      <svg id="red" viewBox="0 0 600 420" role="img" aria-label="Red con un router y 8 computadoras"></svg>
+
+      <div class="barra-t"><b>Uso de red / Lentitud</b><span id="pct">0%</span></div>
+      <div class="barra"><div id="relleno"></div></div>
+
+      <div class="controles">
+        <button id="btnSimular">Simular</button>
+        <button id="btnReiniciar">Reiniciar</button>
+      </div>
+      <div class="controles">
+        <label class="op"><input type="checkbox" id="chkPaso" checked> Paso a paso (yo controlo)</label>
+        <label class="op"><input type="checkbox" id="chkProt"> Protección (firewall y actualizaciones)</label>
+      </div>
+    </section>
+
+    <!-- ===== Narración ===== -->
+    <section class="caja" aria-live="polite">
+      <h2>Qué está pasando</h2>
+      <div id="contador">Elige la computadora con falla y pulsa “Simular”.</div>
+      <div id="narra"></div>
+    </section>
+  </div>
+</main>
+
+<script>
+/* ===== Referencias y estado ===== */
+const NS = "http://www.w3.org/2000/svg";
+const svg = document.getElementById("red");
+const $ = id => document.getElementById(id);
+const CX = 300, CY = 210;                 // centro (router)
+let pcs = [];                              // las 8 computadoras
+let elegido = 0;                           // computadora con la falla
+let paso = 0, total = 0, ocupado = false, iniciado = false, timer = null;
+let pasos = [];                            // lista de pasos de esta simulación
+
+/* Crea un elemento SVG con atributos */
+function el(tag, attrs, padre) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  (padre || svg).appendChild(e);
+  return e;
+}
+
+/* ===== Dibujo de la red ===== */
+function dibujarRed() {
+  svg.innerHTML = "";
+  svg.classList.remove("protegida");
+  pcs = [];
+  // Primero las líneas (quedan debajo)
+  for (let i = 0; i < 8; i++) {
+    const a = (i * 45 - 90) * Math.PI / 180;
+    pcs.push({ i, x: CX + 205 * Math.cos(a), y: CY + 150 * Math.sin(a), infectado: false });
+  }
+  pcs.forEach(p => { p.linea = el("line", { x1: CX, y1: CY, x2: p.x, y2: p.y, class: "linea" }); });
+  // Router
+  const r = el("g", { id: "router" });
+  el("rect", { x: CX - 42, y: CY - 22, width: 84, height: 44, rx: 8 }, r);
+  const t = el("text", { x: CX, y: CY + 5, "text-anchor": "middle" }, r); t.textContent = "Router";
+  const b = el("text", { id: "bloqueo", x: CX, y: CY - 32, "text-anchor": "middle" }); b.textContent = "⛔";
+  // Computadoras
+  pcs.forEach(p => {
+    const g = el("g", { class: "pc", tabindex: "0", role: "button", "aria-label": "PC " + (p.i + 1) + ", elegir como equipo con falla" });
+    el("circle", { cx: p.x, cy: p.y, r: 34, class: "anillo" }, g);
+    el("circle", { cx: p.x, cy: p.y, r: 26, class: "cuerpo" }, g);
+    const tx = el("text", { x: p.x, y: p.y + 5, "text-anchor": "middle", style: "fill:#fff" }, g); tx.textContent = "PC" + (p.i + 1);
+    const es = el("text", { x: p.x + 20, y: p.y - 22, class: "escudo" }, g); es.textContent = "🛡";
+    g.onclick = () => elegirPC(p.i);
+    g.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); elegirPC(p.i); } };
+    p.g = g;
+  });
+  marcarElegido();
+}
+
+function marcarElegido() { pcs.forEach(p => p.g.classList.toggle("elegido", p.i === elegido)); }
+
+/* Elegir el equipo con falla (solo antes de empezar) */
+function elegirPC(i) {
+  if (ocupado) return;
+  if (iniciado) reiniciar();
+  elegido = i;
+  marcarElegido();
+  $("contador").textContent = "PC" + (i + 1) + " tiene la falla de seguridad. Pulsa “Simular”.";
+}
+
+/* ===== Utilidades visuales ===== */
+function setCarga(n) { $("relleno").style.width = n + "%"; $("pct").textContent = n + "%"; }
+function infectar(i) { pcs[i].infectado = true; pcs[i].g.classList.add("infectado"); }
+function narrar(titulo, texto) {
+  document.querySelectorAll(".paso").forEach(d => d.classList.remove("actual"));
+  const d = document.createElement("div");
+  d.className = "paso actual";
+  d.innerHTML = "<b></b><span></span>";
+  d.firstChild.textContent = titulo;
+  d.lastChild.textContent = texto;
+  $("narra").appendChild(d);
+  d.scrollIntoView({ block: "nearest", behavior: "smooth" });
+}
+
+/* Anima un paquete de (x1,y1) a (x2,y2) y avisa al terminar */
+function paquete(x1, y1, x2, y2, color, ms, fin) {
+  const c = el("circle", { r: 7, cx: x1, cy: y1, fill: color });
+  const t0 = performance.now();
+  (function mover(t) {
+    const k = Math.min((t - t0) / ms, 1);
+    c.setAttribute("cx", x1 + (x2 - x1) * k);
+    c.setAttribute("cy", y1 + (y2 - y1) * k);
+    if (k < 1) requestAnimationFrame(mover); else { c.remove(); fin && fin(); }
+  })(t0);
+}
+
+/* Envía paquetes desde varios orígenes → router → varios destinos */
+function viaRouter(origenes, destinos, color, fin, soloHastaRouter) {
+  let llegaron = 0;
+  origenes.forEach(o => paquete(pcs[o].x, pcs[o].y, CX, CY, color, 700, () => {
+    if (++llegaron < origenes.length) return;
+    if (soloHastaRouter) { fin && fin(); return; }
+    let listos = 0;
+    destinos.forEach(d => paquete(CX, CY, pcs[d].x, pcs[d].y, color, 700, () => { if (++listos === destinos.length) fin && fin(); }));
+  }));
+}
+
+/* ===== Definición de los pasos ===== */
+function crearPasos(protegido) {
+  const p = elegido;
+  // Ordenamos las demás PCs por cercanía en el círculo: ola 1 = 3 primeras, ola 2 = el resto
+  const otras = pcs.map(x => x.i).filter(i => i !== p)
+    .sort((a, b) => Math.min((a - p + 8) % 8, (p - a + 8) % 8) - Math.min((b - p + 8) % 8, (p - b + 8) % 8));
+  const ola1 = otras.slice(0, 3), ola2 = otras.slice(3);
+  const nom = "PC" + (p + 1);
+
+  const inicio = {
+    t: "Infección inicial",
+    run: fin => {
+      infectar(p); setCarga(10);
+      narrar("Infección inicial", nom + " tenía una falla sin corregir (un software sin actualizar). El gusano la aprovechó para entrar; pasó de verde a rojo. Esta es la única vez que hace falta una “puerta abierta”: desde aquí se mueve solo.");
+      setTimeout(fin, 600);
+    } };
+  const escanear = {
+    t: "Búsqueda de víctimas",
+    run: fin => {
+      narrar("El gusano busca víctimas", nom + " empieza a enviar “sondas” por la red para descubrir qué otras computadoras tienen la misma falla. Nadie lo ordena ni hace clic: es un programa que se ejecuta solo.");
+      viaRouter([p], otras, "#e0a100", () => { setCarga(protegido ? 12 : 25); fin(); });
+    } };
+
+  if (!protegido) return [inicio, escanear,
+    { t: "Primera ola", run: fin => {
+        narrar("Se replica y viaja por la red", "Las sondas encontraron la falla en " + ola1.map(i => "PC" + (i + 1)).join(", ") + ". El gusano se copia a sí mismo y viaja por los cables: ahora hay 4 equipos infectados. Un gusano no necesita que alguien abra un archivo o haga clic: se propaga por sí solo aprovechando fallas de red.");
+        viaRouter([p], ola1, "#d33a3a", () => { ola1.forEach(infectar); setCarga(50); fin(); });
+    } },
+    { t: "Segunda ola", run: fin => {
+        const fuentes = [p, ...ola1];
+        narrar("Crece cada vez más rápido", "Cada equipo infectado ahora también busca y copia el gusano. Así el contagio se multiplica: 1, 4, 8 equipos. Quedan infectadas " + ola2.map(i => "PC" + (i + 1)).join(", ") + ".");
+        viaRouter(fuentes, ola2, "#d33a3a", () => { ola2.forEach(infectar); setCarga(80); fin(); });
+    } },
+    { t: "Saturación", run: fin => {
+        pcs.forEach(x => x.linea.classList.add("roja"));
+        narrar("La red se satura", "Miles de copias y sondas llenan los cables y el router. La red se vuelve lentísima o deja de responder: nadie puede trabajar. Ese es el daño típico de un gusano, incluso si no borra nada.");
+        setCarga(100); setTimeout(fin, 1300);
+    } },
+    { t: "Cómo se detiene", run: fin => {
+        narrar("Cómo se detiene un gusano", "1) Actualizaciones de seguridad: cierran la falla que usa el gusano. 2) Firewall: bloquea el tráfico sospechoso entre equipos. 3) Desconectar los equipos infectados de la red para que no contagien. Activa “Protección”, pulsa “Reiniciar” y vuelve a simular para verlo.");
+        fin();
+    } }];
+
+  return [inicio, escanear,
+    { t: "El firewall bloquea", run: fin => {
+        $("red").classList.add("protegida");
+        $("bloqueo").classList.add("ver");
+        narrar("El firewall y las actualizaciones lo frenan", "Las demás computadoras están actualizadas (🛡): la falla ya no existe, así que las sondas no encuentran nada que aprovechar. Además, el firewall del router bloquea ese tráfico sospechoso (⛔). El gusano no puede avanzar.");
+        setCarga(15); setTimeout(fin, 900);
+    } },
+    { t: "Aislar el equipo", run: fin => {
+        pcs[p].linea.classList.add("cortada");
+        narrar("Se desconecta el equipo infectado", "El administrador desconecta " + nom + " de la red. Sin conexión no puede enviar nada. Luego se limpia, se actualiza y se vuelve a conectar. La red vuelve a la normalidad.");
+        setCarga(5); setTimeout(fin, 900);
+    } },
+    { t: "Resultado", run: fin => {
+        narrar("Resultado: red protegida", "Solo 1 equipo se infectó y los otros 7 siguen sanos. Moraleja: actualizar, usar firewall y aislar rápido convierte un desastre en un incidente pequeño.");
+        fin();
+    } }];
+}
+
+/* ===== Control de la simulación ===== */
+function ejecutarPaso() {
+  if (ocupado || paso >= total) return;
+  ocupado = true; iniciado = true;
+  $("chkProt").disabled = true;
+  paso++;
+  $("contador").textContent = "Paso " + paso + " de " + total + ": " + pasos[paso - 1].t;
+  pasos[paso - 1].run(() => {
+    ocupado = false;
+    if (paso >= total) { $("btnSimular").textContent = "Simular de nuevo"; return; }
+    if (!$("chkPaso").checked) timer = setTimeout(ejecutarPaso, 1800);   // modo automático
+  });
+}
+
+$("btnSimular").onclick = () => {
+  if (ocupado) return;
+  if (paso >= total && iniciado) { const e = elegido; reiniciar(); elegido = e; marcarElegido(); }
+  if (!iniciado) { pasos = crearPasos($("chkProt").checked); total = pasos.length; paso = 0; }
+  ejecutarPaso();
+};
+
+/* Reiniciar: vuelve todo al estado inicial (mantiene las opciones elegidas) */
+function reiniciar() {
+  clearTimeout(timer);
+  ocupado = false; iniciado = false; paso = 0; total = 0;
+  $("chkProt").disabled = false;
+  $("btnSimular").textContent = "Simular";
+  $("narra").innerHTML = "";
+  $("contador").textContent = "Elige la computadora con falla y pulsa “Simular”.";
+  setCarga(0);
+  dibujarRed();
+}
+$("btnReiniciar").onclick = reiniciar;
+$("chkProt").onchange = () => { if (!ocupado) { const e = elegido; reiniciar(); elegido = e; marcarElegido(); } };
+// Si se cambia a modo automático en mitad de la simulación, continúa solo
+$("chkPaso").onchange = () => { if (!$("chkPaso").checked && iniciado && !ocupado && paso < total) timer = setTimeout(ejecutarPaso, 800); };
+
+dibujarRed();
+</script>
+</body>
+</html>
